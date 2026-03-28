@@ -1,0 +1,13 @@
+faster-whisper>=1.0.3
+torch>=2.2.0
+sounddevice>=0.4.6
+numpy>=1.26.0
+pynput>=1.7.7
+pystray>=0.19.5
+pillow>=10.2.0
+pyperclip>=1.8.2
+pyautogui>=0.9.54
+silero-vad>=5.1.2
+deepgram-sdk>=3.5.0
+openai>=1.52.0
+pyinstaller>=6.4.0

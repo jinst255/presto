@@ -1,0 +1,27 @@
+# Local runtime files
+config.json
+.env
+*.key
+*.log
+
+# Model and cache directories
+models/
+__pycache__/
+*.pyc
+
+# Python environments
+.venv/
+venv/
+
+# Build outputs
+build/dist/
+dist/
+*.spec
+
+# Platform metadata
+.DS_Store
+Thumbs.db
+
+# Local build artifacts
+build/presto/
+*.pkg
