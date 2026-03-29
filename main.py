@@ -204,7 +204,7 @@ class PrestoApp:
 
 		if self.config.beep_start:
 			try:
-				play_start_beep()
+				play_start_beep(output_device_name=self.config.output_device)
 			except Exception:
 				self.logger.exception("Failed to play start beep")
 
@@ -256,7 +256,7 @@ class PrestoApp:
 
 		if self.config.beep_stop:
 			try:
-				play_stop_beep()
+				play_stop_beep(output_device_name=self.config.output_device)
 			except Exception:
 				self.logger.exception("Failed to play stop beep")
 
@@ -475,7 +475,7 @@ class PrestoApp:
 				backend = self._ensure_local_backend()
 				backend._ensure_model()  # type: ignore[attr-defined]
 				if backend.is_available() and self.config.beep_stop:
-					play_stop_beep()
+					play_stop_beep(output_device_name=self.config.output_device)
 			except Exception:
 				self.logger.exception("Local model preload failed")
 				self._prompt_model_download_retry()
