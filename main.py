@@ -58,6 +58,8 @@ class PrestoApp:
 		self._local_backend: LocalBackend | None = None
 		self._vad_stop_event = threading.Event()
 		self._vad_monitor_thread: threading.Thread | None = None
+		self._last_hotkey_toggle_at = 0.0
+		self._hotkey_toggle_debounce_seconds = 0.45
 
 		self.hotkey_manager = HotkeyManager(self.config.hotkey, self.on_hotkey_toggle)
 		if hasattr(self.hotkey_manager, "set_settings_callback"):
@@ -182,6 +184,11 @@ class PrestoApp:
 
 	def on_hotkey_toggle(self) -> None:
 		try:
+			now = time.monotonic()
+			if now - self._last_hotkey_toggle_at < self._hotkey_toggle_debounce_seconds:
+				return
+			self._last_hotkey_toggle_at = now
+
 			if self.recorder.is_recording():
 				self.stop_recording()
 			else:
@@ -191,6 +198,12 @@ class PrestoApp:
 			self.tray.set_state("error")
 
 	def start_recording(self) -> None:
+		if self.config.beep_start:
+			try:
+				play_start_beep(output_device_name=self.config.output_device)
+			except Exception:
+				self.logger.exception("Failed to play start beep")
+
 		try:
 			self.recorder.start(device_name=self.config.microphone_device)
 		except Exception as exc:
@@ -202,12 +215,6 @@ class PrestoApp:
 			self.tray.set_state("error")
 			raise RuntimeError("Recorder start failed") from exc
 
-		if self.config.beep_start:
-			try:
-				play_start_beep(output_device_name=self.config.output_device)
-			except Exception:
-				self.logger.exception("Failed to play start beep")
-
 		if self.config.backend == "local":
 			self._start_vad_auto_stop_monitor()
 
@@ -218,9 +225,15 @@ class PrestoApp:
 
 		def _monitor() -> None:
 			speech_detected = False
+			speech_started_at: float | None = None
 			silent_windows = 0
-			silence_threshold = 0.01
+			silence_threshold = 0.004
+			speech_start_threshold = 0.015
 			window_seconds = 0.35
+			silence_windows_required = 6
+			min_recording_seconds_before_autostop = 2.0
+			min_speech_seconds_before_autostop = 0.35
+			recording_started_at = time.monotonic()
 
 			while self.recorder.is_recording() and not self._vad_stop_event.is_set():
 				audio, sample_rate = self.recorder.get_audio_snapshot()
@@ -228,17 +241,32 @@ class PrestoApp:
 					time.sleep(0.15)
 					continue
 
+				now = time.monotonic()
+				elapsed = now - recording_started_at
+
 				max_amp = float(np.max(np.abs(audio)))
-				if max_amp >= 0.03:
+				if max_amp >= speech_start_threshold:
+					if not speech_detected:
+						speech_started_at = now
 					speech_detected = True
 
 				recent_count = max(1, int(sample_rate * window_seconds))
 				recent = audio[-recent_count:]
 				recent_amp = float(np.max(np.abs(recent))) if recent.size else 0.0
 
+				if not speech_detected or elapsed < min_recording_seconds_before_autostop:
+					silent_windows = 0
+					time.sleep(0.2)
+					continue
+
+				if speech_started_at is not None and (now - speech_started_at) < min_speech_seconds_before_autostop:
+					silent_windows = 0
+					time.sleep(0.2)
+					continue
+
 				if speech_detected and recent_amp < silence_threshold:
 					silent_windows += 1
-					if silent_windows >= 4:
+					if silent_windows >= silence_windows_required:
 						self.stop_recording()
 						return
 				else:
@@ -420,6 +448,7 @@ class PrestoApp:
 				on_open_log=lambda: open_log_file(self.log_path),
 				on_rerun_wizard=self.run_wizard,
 				on_uninstall=self.open_uninstall,
+				on_auto_save=self._apply_updated_config,
 			)
 			updated = window.show()
 			if updated is not None:
@@ -595,6 +624,7 @@ def open_settings_standalone(config_path: Path | None = None) -> None:
 		on_open_log=lambda: open_log_file(log_path),
 		on_rerun_wizard=lambda: run_wizard_standalone(path),
 		on_uninstall=_uninstall,
+		on_auto_save=lambda updated: save_config(updated, path),
 	)
 	updated = window.show()
 	if updated is not None:

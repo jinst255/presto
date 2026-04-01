@@ -146,3 +146,23 @@ def test_process_recording_adds_history_and_notifies(monkeypatch, tmp_path: Path
 
     assert getattr(app.history, "entries")
     assert any("Transcription pasted" in msg for _, msg in getattr(app.tray, "notifications"))
+
+
+def test_hotkey_toggle_debounces_rapid_repeat(monkeypatch, tmp_path: Path):
+    app = _build_app(monkeypatch, tmp_path)
+
+    toggles: list[str] = []
+
+    def _start() -> None:
+        toggles.append("start")
+
+    monkeypatch.setattr(app, "start_recording", _start)
+    monkeypatch.setattr(app.recorder, "is_recording", lambda: False)
+
+    times = iter([100.0, 100.1])
+    monkeypatch.setattr(main.time, "monotonic", lambda: next(times))
+
+    app.on_hotkey_toggle()
+    app.on_hotkey_toggle()
+
+    assert toggles == ["start"]

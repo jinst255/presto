@@ -47,6 +47,8 @@ class TrayManager:
 			title=self._tooltip_text(),
 			menu=self._build_menu(),
 		)
+		if not getattr(self.icon, "HAS_MENU", True):
+			self.icon.menu = self._build_click_fallback_menu()
 
 	def _load_icon_asset(self) -> Image.Image | None:
 		asset_path = Path(__file__).resolve().parent / "assets" / "presto_tray.png"
@@ -242,11 +244,24 @@ class TrayManager:
 		)
 		return pystray.Menu(*entries)
 
+	def _build_click_fallback_menu(self) -> pystray.Menu:
+		return pystray.Menu(
+			pystray.MenuItem(
+				self.i18n.t("tray.menu.settings"),
+				self._action(self.on_open_settings),
+				default=True,
+			),
+			pystray.MenuItem(self.i18n.t("tray.menu.quit"), self._action(self.on_quit)),
+		)
+
 	def _refresh(self) -> None:
 		with self._lock:
 			self.icon.icon = self._build_icon_image(self.state)
 			self.icon.title = self._tooltip_text()
-			self.icon.menu = self._build_menu()
+			if getattr(self.icon, "HAS_MENU", True):
+				self.icon.menu = self._build_menu()
+			else:
+				self.icon.menu = self._build_click_fallback_menu()
 			try:
 				self.icon.update_menu()
 			except Exception:
@@ -318,8 +333,7 @@ class TrayManager:
 	def run(self) -> None:
 		if not getattr(self.icon, "HAS_MENU", True):
 			self._logger.warning("System tray backend reports no menu support")
-			self._notify_internal("Tray menu is limited on this desktop. Run 'python main.py --settings' to open Settings.")
-			threading.Thread(target=self.on_open_settings, daemon=True).start()
+			self._notify_internal("Tray menu is limited on this desktop. Click the tray icon or press Ctrl+Alt+S to open Settings.")
 		self.icon.run()
 
 	def stop(self) -> None:

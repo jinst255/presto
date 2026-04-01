@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from backends.deepgram import DeepgramBackend
 from backends.openai import OpenAIBackend
 from config import AppConfig
@@ -28,6 +30,7 @@ class SettingsWindow:
 		on_open_log,
 		on_rerun_wizard,
 		on_uninstall,
+		on_auto_save: Callable[[AppConfig], None] | None = None,
 	) -> None:
 		self.i18n = i18n
 		self.config = config
@@ -38,6 +41,7 @@ class SettingsWindow:
 		self.on_open_log = on_open_log
 		self.on_rerun_wizard = on_rerun_wizard
 		self.on_uninstall = on_uninstall
+		self.on_auto_save = on_auto_save
 		self.result: AppConfig | None = None
 
 	def show(self) -> AppConfig | None:
@@ -47,10 +51,64 @@ class SettingsWindow:
 		root = tk.Tk()
 		apply_theme(root)
 		root.title(self.i18n.t("settings.title"))
-		root.geometry("780x620")
+
+		screen_width = root.winfo_screenwidth()
+		screen_height = root.winfo_screenheight()
+		window_width = min(920, max(720, int(screen_width * 0.8)))
+		window_height = min(760, max(560, int(screen_height * 0.82)))
+		root.geometry(f"{window_width}x{window_height}")
+		root.minsize(680, 520)
+
+		root.grid_columnconfigure(0, weight=1)
+		root.grid_rowconfigure(0, weight=1)
 
 		notebook = ttk.Notebook(root)
-		notebook.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+		notebook.grid(row=0, column=0, sticky=tk.NSEW, padx=10, pady=(10, 0))
+
+		tab_canvas_by_id: dict[str, tk.Canvas] = {}
+
+		def make_scrollable_tab(title: str) -> ttk.Frame:
+			container = ttk.Frame(notebook)
+			canvas = tk.Canvas(container, highlightthickness=0, borderwidth=0)
+			scrollbar = ttk.Scrollbar(container, orient=tk.VERTICAL, command=canvas.yview)
+			canvas.configure(yscrollcommand=scrollbar.set)
+
+			canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+			scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+			content = ttk.Frame(canvas, padding=10)
+			window_id = canvas.create_window((0, 0), window=content, anchor=tk.NW)
+
+			def _sync_scroll_region(_event) -> None:  # noqa: ANN001
+				canvas.configure(scrollregion=canvas.bbox("all"))
+
+			def _fit_content_width(event) -> None:  # noqa: ANN001
+				canvas.itemconfigure(window_id, width=event.width)
+
+			content.bind("<Configure>", _sync_scroll_region)
+			canvas.bind("<Configure>", _fit_content_width)
+
+			notebook.add(container, text=title)
+			tab_canvas_by_id[str(container)] = canvas
+			return content
+
+		def _on_mouse_wheel(event) -> None:  # noqa: ANN001
+			canvas = tab_canvas_by_id.get(notebook.select())
+			if canvas is None:
+				return
+
+			if hasattr(event, "num") and event.num in (4, 5):
+				canvas.yview_scroll(-1 if event.num == 4 else 1, "units")
+				return
+
+			delta = int(getattr(event, "delta", 0))
+			if delta == 0:
+				return
+			canvas.yview_scroll(-1 if delta > 0 else 1, "units")
+
+		root.bind_all("<MouseWheel>", _on_mouse_wheel, add="+")
+		root.bind_all("<Button-4>", _on_mouse_wheel, add="+")
+		root.bind_all("<Button-5>", _on_mouse_wheel, add="+")
 
 		hotkey_var = tk.StringVar(value=normalize_hotkey(self.config.hotkey))
 		autostart_var = tk.BooleanVar(value=self.config.autostart)
@@ -131,8 +189,7 @@ class SettingsWindow:
 		log_level_var.set(normalize_choice(log_level_var.get().upper(), log_level_choices, "INFO"))
 
 		# General tab
-		tab_general = ttk.Frame(notebook, padding=10)
-		notebook.add(tab_general, text=self.i18n.t("settings.tab.general"))
+		tab_general = make_scrollable_tab(self.i18n.t("settings.tab.general"))
 		ttk.Label(tab_general, text=self.i18n.t("settings.general.hotkey.label")).pack(anchor=tk.W)
 		ttk.Entry(tab_general, textvariable=hotkey_var).pack(fill=tk.X, pady=(0, 8))
 		ttk.Checkbutton(
@@ -164,8 +221,7 @@ class SettingsWindow:
 		ttk.Label(tab_general, text=self.i18n.t("settings.general.language.restart_note")).pack(anchor=tk.W, pady=(6, 0))
 
 		# Transcription tab
-		tab_transcription = ttk.Frame(notebook, padding=10)
-		notebook.add(tab_transcription, text=self.i18n.t("settings.tab.transcription"))
+		tab_transcription = make_scrollable_tab(self.i18n.t("settings.tab.transcription"))
 		ttk.Checkbutton(
 			tab_transcription,
 			text=self.i18n.t("settings.transcription.punctuation.label"),
@@ -196,8 +252,7 @@ class SettingsWindow:
 		tx_language_combo.pack(anchor=tk.W)
 
 		# Backend tab
-		tab_backend = ttk.Frame(notebook, padding=10)
-		notebook.add(tab_backend, text=self.i18n.t("settings.tab.backend"))
+		tab_backend = make_scrollable_tab(self.i18n.t("settings.tab.backend"))
 		ttk.Label(tab_backend, text=self.i18n.t("settings.backend.active_model.label")).pack(anchor=tk.W)
 		backend_combo = ttk.Combobox(
 			tab_backend,
@@ -431,8 +486,7 @@ class SettingsWindow:
 		).pack(anchor=tk.W, pady=(0, 10))
 
 		# Audio tab
-		tab_audio = ttk.Frame(notebook, padding=10)
-		notebook.add(tab_audio, text=self.i18n.t("settings.tab.audio"))
+		tab_audio = make_scrollable_tab(self.i18n.t("settings.tab.audio"))
 		auto_device_label = self.i18n.t("settings.audio.device.auto")
 		ttk.Label(tab_audio, text=self.i18n.t("settings.audio.mic.label")).pack(anchor=tk.W)
 		devices = self.recorder.list_input_devices()
@@ -478,8 +532,7 @@ class SettingsWindow:
 		ttk.Checkbutton(tab_audio, text=self.i18n.t("settings.audio.beep_stop.label"), variable=beep_stop_var).pack(anchor=tk.W)
 
 		# History tab
-		tab_history = ttk.Frame(notebook, padding=10)
-		notebook.add(tab_history, text=self.i18n.t("settings.tab.history"))
+		tab_history = make_scrollable_tab(self.i18n.t("settings.tab.history"))
 		ttk.Checkbutton(tab_history, text=self.i18n.t("settings.history.enable.label"), variable=history_enabled_var).pack(anchor=tk.W)
 		ttk.Label(tab_history, text=self.i18n.t("settings.history.retention.label")).pack(anchor=tk.W, pady=(12, 0))
 		ttk.Spinbox(tab_history, from_=1, to=365, textvariable=history_retention_var, width=6).pack(anchor=tk.W)
@@ -496,8 +549,7 @@ class SettingsWindow:
 		ttk.Button(tab_history, text=self.i18n.t("settings.history.btn.clear"), command=clear_history).pack(anchor=tk.W)
 
 		# GPU tab
-		tab_gpu = ttk.Frame(notebook, padding=10)
-		notebook.add(tab_gpu, text=self.i18n.t("settings.tab.gpu"))
+		tab_gpu = make_scrollable_tab(self.i18n.t("settings.tab.gpu"))
 		gpu_mode_to_label: dict[str, str] = {
 			"auto": self.i18n.t("settings.gpu.option.auto"),
 			"cpu": self.i18n.t("settings.gpu.cpu_only"),
@@ -524,8 +576,7 @@ class SettingsWindow:
 			ttk.Label(tab_gpu, text=self.i18n.t("settings.gpu.none_detected"), style="Warning.TLabel", wraplength=680, justify=tk.LEFT).pack(anchor=tk.W, pady=(8, 0))
 
 		# Advanced tab
-		tab_advanced = ttk.Frame(notebook, padding=10)
-		notebook.add(tab_advanced, text=self.i18n.t("settings.tab.advanced"))
+		tab_advanced = make_scrollable_tab(self.i18n.t("settings.tab.advanced"))
 		ttk.Label(tab_advanced, text=self.i18n.t("settings.advanced.whisper_prompt.label")).pack(anchor=tk.W)
 		ttk.Entry(tab_advanced, textvariable=whisper_prompt_var).pack(fill=tk.X, pady=(0, 8))
 		ttk.Label(tab_advanced, text=self.i18n.t("settings.advanced.display_server.label")).pack(anchor=tk.W)
@@ -544,22 +595,13 @@ class SettingsWindow:
 		ttk.Button(tab_advanced, text=self.i18n.t("settings.advanced.log.btn.open"), command=self.on_open_log).pack(anchor=tk.W, pady=(6, 4))
 		ttk.Button(tab_advanced, text=self.i18n.t("settings.advanced.wizard.btn"), command=self.on_rerun_wizard).pack(anchor=tk.W)
 
-		button_row = ttk.Frame(root, padding=(10, 0, 10, 10))
-		button_row.pack(fill=tk.X)
+		button_row = ttk.Frame(root, padding=(10, 6, 10, 10))
+		button_row.grid(row=1, column=0, sticky=tk.EW)
+		button_row.grid_columnconfigure(0, weight=1)
 
-		def save() -> None:
+		def build_config() -> AppConfig:
 			hotkey_value = normalize_hotkey(hotkey_var.get().strip())
-			conflict_app = detect_hotkey_conflict(hotkey_value)
-			if conflict_app:
-				confirm = messagebox.askyesno(
-					"Presto",
-					self.i18n.t("wizard.hotkey.change.conflict", app_name=conflict_app),
-					parent=root,
-				)
-				if not confirm:
-					return
-
-			self.result = AppConfig(
+			return AppConfig(
 				language=language_var.get(),
 				hotkey=hotkey_value,
 				backend=backend_var.get(),
@@ -586,10 +628,50 @@ class SettingsWindow:
 				whisper_prompt=whisper_prompt_var.get().strip(),
 				display_server=display_server_var.get(),
 			)
+
+		def apply_autosave() -> None:
+			if self.on_auto_save is None:
+				return
+			try:
+				updated = build_config()
+				self.on_auto_save(updated)
+				self.config = updated
+			except Exception:
+				pass
+
+		tab_change_armed = {"ready": False}
+
+		def on_tab_changed(_event) -> None:  # noqa: ANN001
+			if tab_change_armed["ready"]:
+				apply_autosave()
+
+		notebook.bind("<<NotebookTabChanged>>", on_tab_changed)
+		root.after(250, lambda: tab_change_armed.__setitem__("ready", True))
+
+		def close_window() -> None:
+			apply_autosave()
 			root.destroy()
 
+		def save() -> None:
+			hotkey_value = normalize_hotkey(hotkey_var.get().strip())
+			conflict_app = detect_hotkey_conflict(hotkey_value)
+			if conflict_app:
+				confirm = messagebox.askyesno(
+					"Presto",
+					self.i18n.t("wizard.hotkey.change.conflict", app_name=conflict_app),
+					parent=root,
+				)
+				if not confirm:
+					return
+
+			self.result = build_config()
+			apply_autosave()
+			root.destroy()
+
+		root.protocol("WM_DELETE_WINDOW", close_window)
+
 		ttk.Button(button_row, text=self.i18n.t("settings.btn.uninstall"), style="Danger.TButton", command=self.on_uninstall).pack(side=tk.LEFT)
-		ttk.Button(button_row, text=self.i18n.t("settings.btn.cancel"), command=root.destroy).pack(side=tk.RIGHT)
+		ttk.Button(button_row, text=self.i18n.t("settings.btn.cancel"), command=close_window).pack(side=tk.RIGHT)
 		ttk.Button(button_row, text=self.i18n.t("settings.btn.save"), style="Primary.TButton", command=save).pack(side=tk.RIGHT, padx=(0, 8))
 
 		root.mainloop()

@@ -6,7 +6,7 @@ import numpy as np
 def trim_trailing_silence(
 	audio_data: np.ndarray,
 	sample_rate: int,
-	threshold: float = 0.01,
+	threshold: float = 0.004,
 	min_silence_seconds: float = 0.45,
 ) -> np.ndarray:
 	"""
@@ -49,7 +49,7 @@ def trim_trailing_silence(
 	return audio_data[:keep]
 
 
-def has_voice_activity(audio_data: np.ndarray, threshold: float = 0.01) -> bool:
+def has_voice_activity(audio_data: np.ndarray, threshold: float = 0.004) -> bool:
 	if audio_data.size == 0:
 		return False
 	return float(np.max(np.abs(audio_data))) >= threshold
